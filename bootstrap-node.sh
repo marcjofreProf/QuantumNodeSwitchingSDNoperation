@@ -663,19 +663,7 @@ if should_run_phase "Phase 4 (Directory Structure & Protobufs)" "$PROTO_INSTALLE
 
     # ... logs, pin mappings symlinks unchanged ...
 
-    # 1. gNOI proto definition
-    cat <<EOF > proto/quantum_gnoi_switching.proto
-syntax = "proto3";
-package quantum.gnoi.switching.v1;
-service QuantumGnoiSwitchingService {
-  rpc SetCrossConnect (CrossConnectRequest) returns (CrossConnectResponse);
-  rpc GetCrossConnectStatus (StatusRequest) returns (StatusResponse);
-}
-message CrossConnectRequest { bool state = 1; }
-message CrossConnectResponse { bool success = 1; string message = 2; }
-message StatusRequest {}
-message StatusResponse { bool is_connected = 1; string switch_type = 2; }
-EOF
+    # 1. gNOI proto definition: proto/quantum_gnoi_switching.proto (tracked in git)
 
     # Standard gNMI is used via the OpenConfig gnmi.proto below. There is no
     # custom gNMI proto; the earlier quantum_gnmi_switching.proto was dead
@@ -708,6 +696,14 @@ EOF
     touch proto/__init__.py
     log_success "Protobuf definitions compiled."
 fi
+
+
+# ---------------------------------------------------------------------------
+# --- Phase 4.1: Rate pattern runner (C program, needs real-time priority) ---
+# ---------------------------------------------------------------------------
+log_info "Building the rate pattern runner..."
+gcc -O2 -o driver/rate_pattern_runner driver/rate_pattern_runner.c -lgpiod -lpthread
+sudo setcap cap_sys_nice,cap_ipc_lock+ep driver/rate_pattern_runner
 
 # ---------------------------------------------------------------------------
 # --- Phase 4.5: Log directory (SD card if mounted, otherwise local eMMC) ---
