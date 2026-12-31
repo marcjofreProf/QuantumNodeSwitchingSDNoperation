@@ -3,6 +3,7 @@ import os
 import time
 import logging
 import gpiod
+from driver.rate_pattern import RatePatternDriver
 
 class OpticalMatrixDriver:
     def __init__(self, config_path="driver/pin_switching_mappings.bbb.json"):
@@ -19,6 +20,7 @@ class OpticalMatrixDriver:
         self.port_b_pin = self.gpio_map.get("port_B_out")
         self.strobe_pin = self.gpio_map.get("strobe_pin")
         self.enable_pin = self.gpio_map.get("enable_pin")
+        self.rate_pattern = RatePatternDriver(self.config.get("rate_pattern"))
 
     def _load_config(self, path):
         """Loads pin configuration from the linked JSON file."""
@@ -51,6 +53,7 @@ class OpticalMatrixDriver:
 
     def trigger_crossconnect(self, state: bool) -> bool:
         """Executes switching logic with ephemeral GPIO requests to prevent resource locks."""
+        self.rate_pattern.stop()  # Both use the same lines
         val = 1 if state else 0
         action = "CONNECTING" if state else "DISCONNECTING"
         self.logger.info(f"{action} optical path via gNOI...")
@@ -105,5 +108,5 @@ class OpticalMatrixDriver:
                     self.logger.warning(f"Error releasing GPIO line: {rel_err}")
 
     def release(self):
-        """Backward compatibility stub for cleanup calls."""
-        pass
+        """Stops the rate pattern, if any."""
+        self.rate_pattern.stop()
