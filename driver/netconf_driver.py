@@ -3,11 +3,12 @@ import os
 import logging
 import time
 import gpiod
+from driver.board import DEFAULT_CONFIG
 
 logger = logging.getLogger("NetconfHardwareDriver")
 
 class NetconfHardwareDriver:
-    def __init__(self, config_path="driver/pin_switching_mappings.bbb.json"):
+    def __init__(self, config_path=DEFAULT_CONFIG):
         self.config_path = config_path
         self.config = self._load_config()
         self.gpio_map = self.config.get("gpio_port_map", {})
