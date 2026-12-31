@@ -3,10 +3,11 @@ import os
 import time
 import logging
 import gpiod
+from driver.board import DEFAULT_CONFIG
 from driver.rate_pattern import RatePatternDriver
 
 class OpticalMatrixDriver:
-    def __init__(self, config_path="driver/pin_switching_mappings.bbb.json"):
+    def __init__(self, config_path=DEFAULT_CONFIG):
         self.logger = logging.getLogger("OpticalMatrixDriver")
         logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
         
