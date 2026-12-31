@@ -702,6 +702,7 @@ fi
 # --- Phase 4.1: Rate pattern runner (C program, needs real-time priority) ---
 # ---------------------------------------------------------------------------
 log_info "Building the rate pattern runner..."
+check_and_install gcc libgpiod-dev libcap2-bin
 gcc -O2 -o driver/rate_pattern_runner driver/rate_pattern_runner.c -lgpiod -lpthread
 sudo setcap cap_sys_nice,cap_ipc_lock+ep driver/rate_pattern_runner
 
