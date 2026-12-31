@@ -161,6 +161,35 @@ class QuantumGnoiSwitchingServicer(quantum_gnoi_switching_pb2_grpc.QuantumGnoiSw
             switch_type=self.driver.config.get("switch_type", "Unknown"),
         )
 
+    def SetRatePattern(self, request, context):
+        received = time.time_ns()
+        start = 0
+        try:
+            if request.slots:
+                slots = [(s.configuration, s.holding_ns) for s in request.slots]
+                start = self.driver.rate_pattern.set_pattern(slots, request.start_time_ns)
+                msg = "Rate pattern stored"
+            else:
+                self.driver.rate_pattern.stop()
+                msg = "Rate pattern stopped"
+            success = True
+        except (ValueError, RuntimeError, OSError) as e:
+            success, msg = False, str(e)
+        logging.info(f"gNOI SetRatePattern({len(request.slots)} slots): {msg}")
+        return quantum_gnoi_switching_pb2.RatePatternResponse(
+            success=success,
+            message=msg,
+            received_time_ns=received,
+            start_time_ns=start,
+            replied_time_ns=time.time_ns(),
+        )
+
+    def GetRatePatternStatus(self, request, context):
+        running, start, changes, mean, maximum, missed = self.driver.rate_pattern.status()
+        return quantum_gnoi_switching_pb2.RatePatternStatus(
+            running=bool(running), start_time_ns=start, changes=changes,
+            mean_delay_ns=mean, max_delay_ns=maximum, missed=missed,
+        )
 
 def serve():
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
