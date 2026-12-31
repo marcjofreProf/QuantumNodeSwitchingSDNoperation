@@ -41,6 +41,9 @@ quantum_logs/
 systemd/quantum-gnoi-agent.service
 systemd/quantum-netconf-agent.service
 
+# Compiled rate pattern runner
+driver/rate_pattern_runner
+
 # Generated Protobuf Python stubs
 proto/__init__.py
 proto/*_pb2.py
