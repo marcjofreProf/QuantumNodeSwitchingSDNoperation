@@ -52,6 +52,13 @@ If you need to update the version of gRPC or rebuild the wheels for any reason, 
 ### Rate Patterns
 The gNOI operation `SetRatePattern` stores a list of configurations of the optical switch with their holding times, and the time at which the pattern starts. `driver/rate_pattern_runner` repeats the pattern locally, without the controller, following the system clock of the node. The previous pattern remains active until the new one starts. Without a start time, the new pattern starts at the next pattern period.
 
+The same pattern can be sent with three protocols:
+- **gNOI:** `SetRatePattern`.
+- **gNMI:** leaf `/switching/rate-pattern`, with the text `configuration:holding_us,...@start_time_ns`. The text `none` stops the pattern.
+- **NETCONF:** `set-rate-pattern`, defined in `yang/quantum-netconf-switch.yang`. The NETCONF agent passes the pattern to the gRPC agent, which owns the pins.
+
+On the BB AI-64 the pins are read from `driver/pin_switching_mappings.ai64.json`.
+
 The section `rate_pattern` of `driver/pin_switching_mappings.bbb.json` sets the address pins, the TTL levels of each configuration, the switching time and the maximum switching rate. The levels must match the truth table of the driver of the optical switch.
 
 | Signal | Pin | GPIO |
