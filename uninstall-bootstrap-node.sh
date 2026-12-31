@@ -92,6 +92,9 @@ if prompt_yes_no "Phase 3: Clean compiled gRPC stubs and log symlinks (preserves
     log_info "Removing compiled Python gRPC stubs..."
     rm -f proto/*_pb2*.py proto/*_pb2_grpc.py
 
+    log_info "Removing the compiled rate pattern runner..."
+    rm -f driver/rate_pattern_runner
+    
     # Remove the downloaded ONF gNMI proto sources and any nested stub
     # tree left over from older bootstrap versions. Also removes the legacy
     # custom gNMI proto (see below).
