@@ -12,12 +12,19 @@ import paramiko
 from lxml import etree
 from driver.netconf_driver import NetconfHardwareDriver
 
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "proto"))
+import grpc
+import quantum_gnoi_switching_pb2 as pb2
+import quantum_gnoi_switching_pb2_grpc as pb2_grpc
+
 # Configure Logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - NETCONF Agent - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
 NETCONF_DELIMITER = b"]]>]]>"
 netconf_hw = NetconfHardwareDriver()
+
+local_agent = pb2_grpc.QuantumGnoiSwitchingServiceStub(grpc.insecure_channel("localhost:50051"))
 
 # Track the current hardware state locally since the driver does not store it
 current_netconf_state = False
@@ -109,6 +116,14 @@ def process_rpc(channel, xml_data):
             
             logger.info(f"Executing set-netconf-switch RPC with state: {state_val}")
             success = netconf_hw.set_netconf_switch_state(state_val)
+
+            if not success:
+                # The pins may be in use by a rate pattern: stop it and retry.
+                try:
+                    local_agent.SetRatePattern(pb2.RatePatternRequest(), timeout=5)
+                    success = netconf_hw.set_netconf_switch_state(state_val)
+                except grpc.RpcError as e:
+                    logger.error(f"Cannot stop the rate pattern: {e.code().name}")
             
             if success:
                 current_netconf_state = state_val
@@ -120,6 +135,33 @@ def process_rpc(channel, xml_data):
             channel.send(reply.encode('utf-8') + NETCONF_DELIMITER)
             return
 
+        # 2b. Match <set-rate-pattern>. The pins belong to the gRPC agent while
+        # a pattern runs, so the request is passed to it.
+        pattern_nodes = root.xpath('//*[local-name()="set-rate-pattern"]')
+        if len(pattern_nodes) > 0:
+            received = time.time_ns()
+            node = pattern_nodes[0]
+            request = pb2.RatePatternRequest(
+                start_time_ns=int(node.findtext("{*}start-time-ns") or 0),
+                sent_time_ns=int(node.findtext("{*}sent-time-ns") or 0))
+            for slot in node.iterfind("{*}slot"):
+                request.slots.add(configuration=int(slot.findtext("{*}configuration")),
+                                  holding_ns=int(slot.findtext("{*}holding-ns")))
+            try:
+                r = local_agent.SetRatePattern(request, timeout=5)
+            except grpc.RpcError as e:
+                r = pb2.RatePatternResponse(success=False, message=f"gRPC agent: {e.code().name}")
+            logger.info(f"Executing set-rate-pattern RPC: {r.message}")
+            reply = f"""<rpc-reply message-id="{message_id}" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+    <success>{'true' if r.success else 'false'}</success>
+    <message>{r.message}</message>
+    <received-time-ns>{received}</received-time-ns>
+    <start-time-ns>{r.start_time_ns}</start-time-ns>
+    <replied-time-ns>{time.time_ns()}</replied-time-ns>
+</rpc-reply>"""
+            channel.send(reply.encode('utf-8') + NETCONF_DELIMITER)
+            return
+        
         # 3. Match <close-session> for graceful disconnects
         if len(root.xpath('//*[local-name()="close-session"]')) > 0:
             logger.info("Received <close-session>. Closing gracefully.")
