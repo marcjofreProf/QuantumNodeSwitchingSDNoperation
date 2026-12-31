@@ -7,5 +7,18 @@
     "strobe_pin": 44,
     "enable_pin": 45
   },
+    "rate_pattern": {
+    "address_pins": [68, 69],
+    "enable_pin": 45,
+    "marker_pin": 44,
+    "switching_time_us": 10,
+    "max_switching_rate_hz": 2000,
+    "configurations": {
+      "1": [0, 0],
+      "2": [1, 0],
+      "3": [0, 1],
+      "4": [1, 1]
+    }
+  },
   "logic_level": "TTL_3V3"
 }
