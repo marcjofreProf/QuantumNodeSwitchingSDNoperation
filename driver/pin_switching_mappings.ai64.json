@@ -5,5 +5,21 @@
     "port_B_out": { "chip": "gpiochip2", "line": 16 },
     "strobe_pin": { "chip": "gpiochip2", "line": 17 },
     "enable_pin": { "chip": "gpiochip2", "line": 18 }
+  },
+  "rate_pattern": {
+    "address_pins": [
+      { "chip": "gpiochip2", "line": 15 },
+      { "chip": "gpiochip2", "line": 16 }
+    ],
+    "enable_pin": { "chip": "gpiochip2", "line": 18 },
+    "marker_pin": { "chip": "gpiochip2", "line": 17 },
+    "switching_time_us": 10,
+    "max_switching_rate_hz": 2000,
+    "configurations": {
+      "1": [0, 0],
+      "2": [1, 0],
+      "3": [0, 1],
+      "4": [1, 1]
+    }
   }
 }
