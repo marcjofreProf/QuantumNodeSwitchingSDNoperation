@@ -49,6 +49,24 @@ If you need to update the version of gRPC or rebuild the wheels for any reason, 
    sudo chmod +x ./BBBgrpcioCrossLinkingBuild.sh
    ./BBBgrpcioCrossLinkingBuild.sh
 
+### Rate Patterns
+The gNOI operation `SetRatePattern` stores a list of configurations of the optical switch with their holding times, and the time at which the pattern starts. `driver/rate_pattern_runner` repeats the pattern locally, without the controller, following the system clock of the node. The previous pattern remains active until the new one starts. Without a start time, the new pattern starts at the next pattern period.
+
+The section `rate_pattern` of `driver/pin_switching_mappings.bbb.json` sets the address pins, the TTL levels of each configuration, the switching time and the maximum switching rate. The levels must match the truth table of the driver of the optical switch.
+
+| Signal | Pin | GPIO |
+|---|---|---|
+| Address bit 0 | P8_10 | 68 |
+| Address bit 1 | P8_9 | 69 |
+| Enable | P8_11 | 45 |
+| Marker (20 us pulse at the start of each period) | P8_12 | 44 |
+
+Build after any change (also done by `bootstrap-node.sh`):
+```bash
+gcc -O2 -o driver/rate_pattern_runner driver/rate_pattern_runner.c -lgpiod -lpthread
+sudo setcap cap_sys_nice,cap_ipc_lock+ep driver/rate_pattern_runner
+```
+
 ### Hardware Loopback Test BBB
 Run from repo home directory:
 ```bash
