@@ -78,6 +78,13 @@ class QuantumGnmiServicer(gnmi_pb2_grpc.gNMIServicer):
     # -- Get ---------------------------------------------------------------
     def Get(self, request, context):
         logging.info(f"gNMI Get request: {request}")
+
+        for p in request.path:
+            if p.elem and p.elem[-1].name == "rate-pattern":
+                val = gnmi_pb2.TypedValue(string_val=self.driver.rate_pattern.text)
+                return gnmi_pb2.GetResponse(notification=[gnmi_pb2.Notification(
+                    timestamp=time.time_ns(), update=[gnmi_pb2.Update(path=p, val=val)])])
+        
         # Build a Path for /switching/state
         path = gnmi_pb2.Path(
             elem=[
@@ -94,10 +101,27 @@ class QuantumGnmiServicer(gnmi_pb2_grpc.gNMIServicer):
     def Set(self, request, context):
         logging.info(f"gNMI Set request: {request}")
 
+        # A rate pattern has priority over /switching/state in the same request.
+        for update in request.update:
+            if update.path.elem and update.path.elem[-1].name == "rate-pattern":
+                text = update.val.string_val.strip()
+                if text == "none" and len(request.update) > 1:
+                    continue
+                try:
+                    self.driver.rate_pattern.set_text(text)
+                except (ValueError, RuntimeError, OSError) as e:
+                    context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
+                return gnmi_pb2.SetResponse(
+                    response=[gnmi_pb2.UpdateResult(
+                        op=gnmi_pb2.UpdateResult.UPDATE, path=update.path)],
+                    timestamp=time.time_ns(),
+                )
+        
         # Extract the value from the first update in the request.
         target_state = None
         if request.update:
-            val = request.update[0].val
+            val = next((u for u in request.update if u.path.elem
+                        and u.path.elem[-1].name == "state"), request.update[0]).val
             if val.HasField("string_val"):
                 target_state = val.string_val.strip().lower()
 
