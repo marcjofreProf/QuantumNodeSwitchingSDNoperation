@@ -254,6 +254,9 @@ if prompt_yes_no "Phase 8: Unmount SD card and remove its fstab entry?"; then
     else
         log_info "/mnt/sdcard is not mounted."
     fi
+
+    # 4) Remove the eMMC fallback log directory underneath the mount point.
+    sudo rm -rf /mnt/sdcard/quantum_logs
 fi
 
 # ---------------------------------------------------------------------------
