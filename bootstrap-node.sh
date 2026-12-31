@@ -384,8 +384,23 @@ fi
 # ---------------------------------------------------------------------------
 # --- Phase 0.8: SD Card Setup & Flasher Removal ---
 # ---------------------------------------------------------------------------
+SD_PRESENT=1
 if [ "$ARCH" = "aarch64" ]; then
-    log_info "Phase 0.8: BB-AI64 detected. SD Card setup skipped."
+    # BB-AI64: only run this phase if the kernel reports a real SD card.
+    SD_PRESENT=0
+    for sd_type in /sys/block/mmcblk*/device/type; do
+        if [ "$(cat "$sd_type" 2>/dev/null)" = "SD" ]; then
+            SD_PRESENT=1
+        fi
+    done
+    # parted is needed below, and Phase 1 (apt-get update) has not run yet.
+    if [ "$SD_PRESENT" -eq 1 ] && ! dpkg-query -W -f='${Status}' parted 2>/dev/null | grep -q "ok installed"; then
+        sudo apt-get update -y || log_warn "APT update warning..."
+    fi
+fi
+
+if [ "$SD_PRESENT" -eq 0 ]; then
+    log_info "Phase 0.8: BB-AI64 without SD card. SD Card setup skipped."
 else
     SD_INSTALLED=1
     if mountpoint -q /mnt/sdcard; then
@@ -423,6 +438,13 @@ else
             [ "$type" = "disk" ]              || continue
             [[ "$dev" =~ ^mmcblk[0-9]+$ ]]    || continue
             [ "$dev" = "$ROOT_DISK" ]         && continue
+
+            # BB-AI64: the 16 GB eMMC is not caught by the size check below,
+            # so accept only devices the kernel reports as type "SD".
+            if [ "$ARCH" = "aarch64" ] && [ "$(cat "/sys/block/$dev/device/type" 2>/dev/null)" != "SD" ]; then
+                log_warn "Skipping /dev/$dev: not an SD card (on-board eMMC)."
+                continue
+            fi
 
             # Skip any device whose size matches the BeagleBone's on-board
             # eMMC. The BBB ships with a 4 GB nominal (3.6 GiB actual) eMMC.
@@ -685,6 +707,40 @@ EOF
 
     touch proto/__init__.py
     log_success "Protobuf definitions compiled."
+fi
+
+# ---------------------------------------------------------------------------
+# --- Phase 4.5: Log directory (SD card if mounted, otherwise local eMMC) ---
+# ---------------------------------------------------------------------------
+SD_LOGS="/mnt/sdcard/quantum_logs"
+if mountpoint -q /mnt/sdcard; then
+    sudo mkdir -p "$SD_LOGS"
+    sudo chown "$USER:$USER" "$SD_LOGS"
+
+    # Create the same directory on the eMMC, underneath the mount point, so
+    # the logs link still works if the node boots without the SD card.
+    ROOT_BIND=$(mktemp -d)
+    if sudo mount --bind / "$ROOT_BIND"; then
+        sudo mkdir -p "$ROOT_BIND$SD_LOGS"
+        sudo chown "$USER:$USER" "$ROOT_BIND$SD_LOGS"
+        sudo umount "$ROOT_BIND"
+    fi
+    rmdir "$ROOT_BIND" || true
+
+    # Move any existing local logs to the SD, then link.
+    if [ -d logs ] && [ ! -L logs ] && ! cp -a logs/. "$SD_LOGS/"; then
+        log_warn "Could not copy existing logs to the SD; keeping local ./logs."
+    else
+        [ -L logs ] || rm -rf logs
+        ln -sfn "$SD_LOGS" logs
+        log_success "Logs directory linked: ./logs -> $SD_LOGS"
+    fi
+else
+    if [ -L logs ] && [ ! -d logs ]; then
+        rm -f logs
+    fi
+    mkdir -p logs
+    log_info "SD card not mounted; ./logs stays on local eMMC."
 fi
 
 # ---------------------------------------------------------------------------
