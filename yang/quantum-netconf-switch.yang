@@ -45,4 +45,47 @@ module quantum-netconf-switch {
       }
     }
   }
+
+  rpc set-rate-pattern {
+    description "Store a rate pattern and start it at the given time. Without slots, the pattern stops.";
+    input {
+      leaf start-time-ns {
+        type uint64;
+        default 0;
+        description "UTC time in ns since 1970. 0 = start of the next pattern period.";
+      }
+      leaf sent-time-ns {
+        type uint64;
+      }
+      list slot {
+        ordered-by user;
+        leaf configuration {
+          type uint32;
+          mandatory true;
+        }
+        leaf holding-ns {
+          type uint64;
+          mandatory true;
+          description "Holding time, without the switching time.";
+        }
+      }
+    }
+    output {
+      leaf success {
+        type boolean;
+      }
+      leaf message {
+        type string;
+      }
+      leaf received-time-ns {
+        type uint64;
+      }
+      leaf start-time-ns {
+        type uint64;
+      }
+      leaf replied-time-ns {
+        type uint64;
+      }
+    }
+  }
 }
