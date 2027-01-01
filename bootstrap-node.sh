@@ -648,7 +648,7 @@ fi
 # --- Phase 4: Project Structure & Protobuf compilation ---
 # ---------------------------------------------------------------------------
 PROTO_INSTALLED=1
-if [ -f "proto/quantum_gnoi_switching_pb2.py" ]; then
+if [ "proto/quantum_gnoi_switching_pb2.py" -nt "proto/quantum_gnoi_switching.proto" ]; then
     PROTO_INSTALLED=0
 fi
 
@@ -785,7 +785,7 @@ EOF
     cat <<EOF > "$PROJECT_DIR/systemd/quantum-netconf-agent.service"
 [Unit]
 Description=Quantum SDN NETCONF Operations Agent
-After=network-online.target local-fs.target
+After=network-online.target local-fs.target quantum-grpc-agent.service
 Wants=network-online.target
 
 [Service]

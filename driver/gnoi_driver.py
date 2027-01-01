@@ -2,6 +2,7 @@ import json
 import os
 import time
 import logging
+import threading
 import gpiod
 from driver.board import DEFAULT_CONFIG
 from driver.rate_pattern import RatePatternDriver
@@ -22,6 +23,12 @@ class OpticalMatrixDriver:
         self.strobe_pin = self.gpio_map.get("strobe_pin")
         self.enable_pin = self.gpio_map.get("enable_pin")
         self.rate_pattern = RatePatternDriver(self.config.get("rate_pattern"))
+
+        # State of the switch, common to gNMI, gNOI and NETCONF
+        self.state = False
+        self.received_ns = 0  # Times of the last pattern
+        self.replied_ns = 0
+        self.lock = threading.Lock()
 
     def _load_config(self, path):
         """Loads pin configuration from the linked JSON file."""
@@ -52,12 +59,50 @@ class OpticalMatrixDriver:
         chip = gpiod.Chip(f"gpiochip{chip_num}")
         return chip.get_line(line_offset)
 
+    def set_state(self, state, keep_pattern=False):
+        """Connects or disconnects. Returns False after a hardware failure."""
+        with self.lock:
+            if state and keep_pattern and self.rate_pattern.text != "none":
+                return True
+            success = self.trigger_crossconnect(state)
+            if success:
+                self.state = state
+            return success
+
+    def set_pattern(self, slots, start_time_ns):
+        """Stores a rate pattern, or stops it without slots. Returns the start time.
+
+        onos-config sends the stored pattern again after a reconnection, so a
+        start time in the past means the start of the next pattern period.
+        """
+        received = time.time_ns()
+        with self.lock:
+            start = 0
+            if slots:
+                if start_time_ns < received + 10000000:
+                    start_time_ns = 0
+                start = self.rate_pattern.set_pattern(slots, start_time_ns)
+                self.state = True
+            elif self.rate_pattern.text != "none":
+                self.rate_pattern.stop()
+                self.state = False
+            self.received_ns, self.replied_ns = received, time.time_ns()
+            return start
+
+    def pattern_status(self):
+        """Status of the rate pattern, with the names of the gNOI message."""
+        running, start, changes, mean, maximum, missed = self.rate_pattern.status()
+        return {"running": bool(running), "start_time_ns": start, "changes": changes,
+                "mean_delay_ns": mean, "max_delay_ns": maximum, "missed": missed,
+                "pattern": self.rate_pattern.text, "received_time_ns": self.received_ns,
+                "replied_time_ns": self.replied_ns}
+
     def trigger_crossconnect(self, state: bool) -> bool:
         """Executes switching logic with ephemeral GPIO requests to prevent resource locks."""
         self.rate_pattern.stop()  # Both use the same lines
         val = 1 if state else 0
         action = "CONNECTING" if state else "DISCONNECTING"
-        self.logger.info(f"{action} optical path via gNOI...")
+        self.logger.info(f"{action} optical path...")
         
         requested_lines = []
         try:
@@ -101,7 +146,7 @@ class OpticalMatrixDriver:
             return False
 
         finally:
-            # Always release lines so NETCONF or other commands can access them
+            # Always release lines, because the rate pattern runner uses them too
             for line in requested_lines:
                 try:
                     line.release()

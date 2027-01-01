@@ -2,7 +2,6 @@ import logging
 import os
 import subprocess
 import threading
-import time
 
 RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rate_pattern_runner")
 
@@ -14,7 +13,7 @@ class RatePatternDriver:
         self.logger = logging.getLogger("RatePatternDriver")
         self.config = config
         self.process = None
-        self.text = "none"  # Last pattern stored, as in set_text
+        self.text = "none"  # Last pattern stored, as in parse_text
         self.lock = threading.Lock()
 
     @staticmethod
@@ -74,24 +73,17 @@ class RatePatternDriver:
             "%d:%s" % (c, ("%.3f" % (h / 1000)).rstrip("0").rstrip(".")) for c, h in slots), start)
         return start
 
-    def set_text(self, text):
-        """Pattern as "configuration:holding_us,...@start_time_ns" (gNMI leaf).
-
-        "none" stops the pattern. onos-config sends the stored value again after
-        a reconnection, so a start time in the past means the next period.
-        """
+    @staticmethod
+    def parse_text(text):
+        """"configuration:holding_us,...@start_time_ns" or none -> slots, start time."""
         if text == "none":
-            self.stop()
-            return 0
+            return [], 0
         body, _, start = text.partition("@")
         slots = []
         for slot in body.split(","):
             configuration, holding_us = slot.split(":")
             slots.append((int(configuration), round(float(holding_us) * 1000)))
-        start = int(start or 0)
-        if start < time.time_ns() + 10000000:
-            start = 0
-        return self.set_pattern(slots, start)
+        return slots, int(start or 0)
 
     def status(self):
         """running, start_ns, changes, mean_late_ns, max_late_ns, missed."""

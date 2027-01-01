@@ -10,7 +10,7 @@ import threading
 import logging
 import paramiko
 from lxml import etree
-from driver.netconf_driver import NetconfHardwareDriver
+from xml.sax.saxutils import escape
 
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "proto"))
 import grpc
@@ -22,12 +22,10 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - NETCONF Agent - %(
 logger = logging.getLogger(__name__)
 
 NETCONF_DELIMITER = b"]]>]]>"
-netconf_hw = NetconfHardwareDriver()
 
+# The gRPC agent owns the pins and the state of the switch, so this agent only
+# passes the requests to it. The three protocols then see the same state.
 local_agent = pb2_grpc.QuantumGnoiSwitchingServiceStub(grpc.insecure_channel("localhost:50051"))
-
-# Track the current hardware state locally since the driver does not store it
-current_netconf_state = False
 
 class NetconfServer(paramiko.ServerInterface):
     def check_channel_request(self, kind, chanid):
@@ -50,7 +48,7 @@ def handle_netconf_session(channel):
     hello_msg = """<hello xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
   <capabilities>
     <capability>urn:ietf:params:netconf:base:1.0</capability>
-    <capability>urn:quantum:sdn:netconf-switch?module=quantum-netconf-switch&amp;revision=2026-08-24</capability>
+    <capability>urn:quantum:sdn:netconf-switch?module=quantum-netconf-switch&amp;revision=2027-01-01</capability>
   </capabilities>
   <session-id>101</session-id>
 </hello>"""
@@ -78,10 +76,24 @@ def handle_netconf_session(channel):
             
     channel.close()
 
+STATUS_LEAVES = ("running", "start_time_ns", "changes", "mean_delay_ns", "max_delay_ns",
+                 "missed", "received_time_ns", "replied_time_ns")
+
+
+def send_error(channel, message_id, message):
+    reply = f"""<rpc-reply message-id="{message_id}" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+    <rpc-error>
+        <error-type>application</error-type>
+        <error-tag>operation-failed</error-tag>
+        <error-severity>error</error-severity>
+        <error-message>{escape(message)}</error-message>
+    </rpc-error>
+</rpc-reply>"""
+    channel.send(reply.encode('utf-8') + NETCONF_DELIMITER)
+
+
 def process_rpc(channel, xml_data):
-    """Parses incoming RPCs and executes actions via the dedicated NETCONF driver."""
-    global current_netconf_state
-    
+    """Parses incoming RPCs and executes them in the gRPC agent."""
     try:
         root = etree.fromstring(xml_data)
         message_id = root.get('message-id', '1')
@@ -94,13 +106,24 @@ def process_rpc(channel, xml_data):
         if len(root.xpath('//*[local-name()="get"]')) > 0:
             logger.info("Executing <get> RPC to fetch hardware state.")
             
-            state_str = 'true' if current_netconf_state else 'false'
-            
+            try:
+                current = local_agent.GetCrossConnectStatus(pb2.StatusRequest(), timeout=5)
+                pattern_xml = ""
+                if b"rate-pattern" in xml_data:
+                    status = local_agent.GetRatePatternStatus(pb2.StatusRequest(), timeout=5)
+                    pattern_xml = f"<rate-pattern>{status.pattern}</rate-pattern><rate-pattern-status>" + "".join(
+                        f"<{k.replace('_', '-')}>{str(getattr(status, k)).lower()}</{k.replace('_', '-')}>"
+                        for k in STATUS_LEAVES) + "</rate-pattern-status>"
+            except grpc.RpcError as e:
+                send_error(channel, message_id, f"gRPC agent: {e.code().name}")
+                return
+
             reply = f"""<rpc-reply message-id="{message_id}" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
     <data>
         <netconf-switch xmlns="urn:quantum:sdn:netconf-switch">
-            <switch-state>{state_str}</switch-state>
-            <switch-type>MEMS-Optical</switch-type>
+            <switch-state>{'true' if current.is_connected else 'false'}</switch-state>
+            <switch-type>{escape(current.switch_type)}</switch-type>
+            {pattern_xml}
         </netconf-switch>
     </data>
 </rpc-reply>"""
@@ -115,28 +138,21 @@ def process_rpc(channel, xml_data):
             state_val = state_nodes[0].text.strip().lower() == 'true' if (len(state_nodes) > 0 and state_nodes[0].text) else False
             
             logger.info(f"Executing set-netconf-switch RPC with state: {state_val}")
-            success = netconf_hw.set_netconf_switch_state(state_val)
+            keep = (set_cc.findtext("{*}keep-pattern") or "false").strip() == "true"
+            try:
+                r = local_agent.SetCrossConnect(
+                    pb2.CrossConnectRequest(state=state_val, keep_pattern=keep), timeout=5)
+            except grpc.RpcError as e:
+                r = pb2.CrossConnectResponse(success=False, message=f"gRPC agent: {e.code().name}")
 
-            if not success:
-                # The pins may be in use by a rate pattern: stop it and retry.
-                try:
-                    local_agent.SetRatePattern(pb2.RatePatternRequest(), timeout=5)
-                    success = netconf_hw.set_netconf_switch_state(state_val)
-                except grpc.RpcError as e:
-                    logger.error(f"Cannot stop the rate pattern: {e.code().name}")
-            
-            if success:
-                current_netconf_state = state_val
-            
             reply = f"""<rpc-reply message-id="{message_id}" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
-    <success>{'true' if success else 'false'}</success>
-    <message>NETCONF hardware state set to {state_val}.</message>
+    <success>{'true' if r.success else 'false'}</success>
+    <message>{escape(r.message)}</message>
 </rpc-reply>"""
             channel.send(reply.encode('utf-8') + NETCONF_DELIMITER)
             return
 
-        # 2b. Match <set-rate-pattern>. The pins belong to the gRPC agent while
-        # a pattern runs, so the request is passed to it.
+        # 2b. Match <set-rate-pattern>
         pattern_nodes = root.xpath('//*[local-name()="set-rate-pattern"]')
         if len(pattern_nodes) > 0:
             received = time.time_ns()
@@ -154,7 +170,7 @@ def process_rpc(channel, xml_data):
             logger.info(f"Executing set-rate-pattern RPC: {r.message}")
             reply = f"""<rpc-reply message-id="{message_id}" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
     <success>{'true' if r.success else 'false'}</success>
-    <message>{r.message}</message>
+    <message>{escape(r.message)}</message>
     <received-time-ns>{received}</received-time-ns>
     <start-time-ns>{r.start_time_ns}</start-time-ns>
     <replied-time-ns>{time.time_ns()}</replied-time-ns>
@@ -172,18 +188,24 @@ def process_rpc(channel, xml_data):
             return
 
         # 4. Default fallback response
-        reply = f"""<rpc-reply message-id="{message_id}" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
-    <rpc-error>
-        <error-type>application</error-type>
-        <error-tag>operation-not-supported</error-tag>
-        <error-severity>error</error-severity>
-        <error-message>Operation not implemented on this edge node.</error-message>
-    </rpc-error>
-</rpc-reply>"""
-        channel.send(reply.encode('utf-8') + NETCONF_DELIMITER)
+        send_error(channel, message_id, "Operation not implemented on this edge node.")
 
     except etree.XMLSyntaxError:
         logger.error("Malformed XML received.")
+
+def serve_client(client, host_key):
+    """SSH negotiation and session, in the thread of the client."""
+    try:
+        transport = paramiko.Transport(client)
+        transport.add_server_key(host_key)
+        transport.start_server(server=NetconfServer())
+        channel = transport.accept(20)
+        if channel is not None:
+            handle_netconf_session(channel)
+        transport.close()
+    except Exception as e:
+        logger.error(f"SSH negotiation failed: {e}")
+
 
 def start_server(host='0.0.0.0', port=8300):
     """Starts the SSH listener for NETCONF subsystem connections."""
@@ -203,20 +225,7 @@ def start_server(host='0.0.0.0', port=8300):
     while True:
         client, addr = sock.accept()
         logger.info(f"Incoming NETCONF connection from {addr[0]}")
-        try:
-            transport = paramiko.Transport(client)
-            transport.add_server_key(host_key)
-            server = NetconfServer()
-            
-            transport.start_server(server=server)
-            channel = transport.accept(20)
-            
-            if channel is None:
-                continue
-
-            threading.Thread(target=handle_netconf_session, args=(channel,)).start()
-        except Exception as e:
-            logger.error(f"SSH negotiation failed: {e}")
+        threading.Thread(target=serve_client, args=(client, host_key), daemon=True).start()
 
 if __name__ == '__main__':
     start_server(port=8300)

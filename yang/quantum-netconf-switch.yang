@@ -5,6 +5,10 @@ module quantum-netconf-switch {
   organization "Quantum Node Switching Research";
   description "YANG data model for independent NETCONF hardware control.";
 
+  revision 2027-01-01 {
+    description "Rate patterns, with the status of the running pattern.";
+  }
+
   revision 2026-08-24 {
     description "Initial revision for decoupled NETCONF agent.";
   }
@@ -22,7 +26,25 @@ module quantum-netconf-switch {
     leaf switch-type {
       type string;
       config false;
-      description "Hardware type read from driver/netconf_pin_mappings.json.";
+      description "Hardware type read from driver/pin_switching_mappings.<board>.json.";
+    }
+
+    leaf rate-pattern {
+      type string;
+      config false;
+      description "configuration:holding_us,...@start_time_ns, or none.";
+    }
+
+    container rate-pattern-status {
+      config false;
+      leaf running { type boolean; }
+      leaf start-time-ns { type int64; }
+      leaf changes { type uint64; }
+      leaf mean-delay-ns { type int64; }
+      leaf max-delay-ns { type int64; }
+      leaf missed { type uint64; }
+      leaf received-time-ns { type int64; }
+      leaf replied-time-ns { type int64; }
     }
   }
 
@@ -34,6 +56,11 @@ module quantum-netconf-switch {
         type boolean;
         mandatory true;
         description "Target state for the switch. true = ENABLED.";
+      }
+      leaf keep-pattern {
+        type boolean;
+        default false;
+        description "true = connecting does not stop a running rate pattern.";
       }
     }
     output {
